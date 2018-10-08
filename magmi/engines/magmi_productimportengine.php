@@ -71,6 +71,8 @@ class Magmi_ProductImportEngine extends Magmi_Engine
     //handlers cache
     private $_handlercache = array();
 
+    private $_attributeEntityIdName = 'entity_id';
+
     /**
      * Constructor
      * add default attribute processor
@@ -178,7 +180,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             $cpet = $this->tablename("catalog_product_entity_$bt");
             $storeids = $this->getItemStoreIds($item);
             $sid = $storeids[0];
-            $sql = "SELECT attribute_id,value FROM $cpet WHERE entity_id=? AND store_id=? AND attribute_id IN (" . $this->arr2values($bta[$bt]) . ")";
+            $sql = "SELECT attribute_id,value FROM $cpet WHERE ". $this->getProductColumnId() ."=? AND store_id=? AND attribute_id IN (" . $this->arr2values($bta[$bt]) . ")";
             $tdata = $this->selectAll($sql, array_merge(array($params["product_id"], $sid), $bta[$bt]));
             foreach ($tdata as $row)
             {
@@ -240,13 +242,21 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             {
                 $sql = "SELECT `$tname`.* FROM `$tname` WHERE ($tname.attribute_code IN ($qcolstr)) AND (entity_type_id=?)";
             }
+
             $toscan[] = $this->getProductEntityType();
             $result = $this->selectAll($sql, $toscan);
+
+
 
             $attrinfs = array();
             // create an attribute code based array for the wanted columns
             foreach ($result as $r)
             {
+                // It is for consistent for magento 1 data structure
+                if ($r['attribute_code'] == 'media_gallery') {
+                    $r['backend_type'] = 'varchar';
+                }
+
                 $attrinfs[$r["attribute_code"]] = $r;
             }
             unset($result);
@@ -373,7 +383,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             $this->_sid_sscope[$scodes] = array();
             $scarr = csl2arr($scodes);
             $qcolstr = $this->arr2values($scarr);
-            $cs = $this->tablename("core_store");
+            $cs = $this->tablename("store");
             $sql = "SELECT csmain.store_id from $cs as csmain WHERE csmain.code IN ($qcolstr)";
             $sidrows = $this->selectAll($sql, $scarr);
             foreach ($sidrows as $sidrow)
@@ -398,7 +408,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             $this->_sid_wsscope[$scodes] = array();
             $wscarr = csl2arr($scodes);
             $qcolstr = $this->arr2values($wscarr);
-            $cs = $this->tablename("core_store");
+            $cs = $this->tablename("store");
             $sql = "SELECT csdep.store_id FROM $cs as csmain
                     JOIN $cs as csdep ON csdep.website_id=csmain.website_id
                     WHERE csmain.code IN ($qcolstr) ";
@@ -798,7 +808,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
      */
     public function findItemStores($pid)
     {
-        $sql = "SELECT cs.code FROM " . $this->tablename("catalog_product_website") . " AS cpw " . "JOIN " . $this->tablename("core_store") . " as cs ON cs.website_id=cpw.website_id " . "WHERE cpw.product_id=?";
+        $sql = "SELECT cs.code FROM " . $this->tablename("catalog_product_website") . " AS cpw " . "JOIN " . $this->tablename("store") . " as cs ON cs.website_id=cpw.website_id " . "WHERE cpw.product_id=?";
         $result = $this->selectAll($sql, array($pid));
         $scodes = array();
         foreach ($result as $row)
@@ -892,7 +902,6 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         $this->log("step:" . $this->getProp("GLOBAL", "step", 0.5) . "%", "step");
         $this->log("Attributeset update is " . ($this->getProp("GLOBAL", "noattsetupdate", "off") == "on" ? "dis" : "en") . "abled.", "startup");
         //$this->createPlugins($this->_profile, $params);
-
         //$this->callPlugins("datasources,general", "beforeImport");
         $this->initImport($params);
         $this->datasource = $this->getDataSource();
@@ -965,7 +974,6 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         $this->callPlugins("datasources,general,itemprocessors", "afterImport");
         $this->log("Import Ended", "end");
         Magmi_StateManager::setState("idle");
-
         $timers = $this->_timecounter->getTimers();
         $f = fopen(Magmi_StateManager::getStateDir() . "/timings.txt", "w");
         foreach ($timers as $cat => $info)
@@ -1172,13 +1180,10 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             unset($item);
             $res["last"] = 1;
         }
-
         unset($item);
         $this->updateSkuStats($res);
-
         return $res;
     }
-
     public function reportStats($nrow, &$tstart, &$tdiff, &$lastdbtime, &$lastrec)
     {
         $tend = microtime(true);
@@ -1203,12 +1208,10 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             throw new Exception("MAGMI_RUN_CANCELED");
         }
         // first step
-
         if (!$this->callPlugins("itemprocessors", "processItemBeforeId", $item))
         {
             return false;
         }
-
         // check if sku has been reset
         if (!isset($item["sku"]) || trim($item["sku"]) == '')
         {
@@ -1219,18 +1222,15 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         $this->handleIgnore($item);
         // get Item identifiers in magento
         $itemids = $this->getItemIds($item);
-
         // extract product id & attribute set id
-        $pid = $itemids["pid"];
+        $realPid = $pid = $itemids["pid"];  // $realPid takes in account EE Version
         $asid = $itemids["asid"];
-
         $isnew = false;
         if (isset($pid) && $this->mode == "xcreate")
         {
             $this->log("skipping existing sku:{$item["sku"]} - xcreate mode set", "skip");
             return false;
         }
-
         if (!isset($pid))
         {
             if ($this->mode !== 'update')
@@ -1240,7 +1240,26 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                     $this->log("cannot create product sku:{$item["sku"]}, no attribute_set defined", "error");
                     return false;
                 }
-                $pid = $this->createProduct($item, $asid);
+
+                if ($this->isEnterprise()) {
+                    $tableSequenceName = $this->tablename('sequence_product');
+                    if ($this->tableExists($tableSequenceName)) {
+                        $this->exec_stmt("INSERT INTO $tableSequenceName () VALUES ();");
+                        $item['entity_id'] = $this->lastInsertId();
+                        $item['updated_in'] = 2147483647;
+                    }
+                }
+
+                $realPid = $pid = $this->createProduct($item, $asid);
+
+                /**
+                 * In case of Enterprise, row_id is the auto_increment column with product entity
+                 */
+                if ($this->isEnterprise() && !isset($item['row_id'])) {
+                    $item['row_id'] = $pid;
+                    $realPid = $item['entity_id'];
+                }
+
                 $this->_curitemids["pid"] = $pid;
                 $isnew = true;
             }
@@ -1270,31 +1289,26 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                     }
                 }
             }
-            $this->updateProduct($item, $pid);
+            $this->updateProduct($item, $realPid);
         }
-
         try
         {
-            $basemeta = array("product_id" => $pid, "new" => $isnew, "same" => $this->_same, "asid" => $asid);
+            $basemeta = array("product_id" => $realPid, "new" => $isnew, "same" => $this->_same, "asid" => $asid);
             $fullmeta = array_merge($basemeta, $itemids);
-
             if (!$this->callPlugins("itemprocessors", "preprocessItemAfterId", $item, $fullmeta))
             {
                 return false;
             }
-
             if (!$this->callPlugins("itemprocessors", "processItemAfterId", $item, $fullmeta))
             {
                 return false;
             }
-
             if (count($item) == 0)
             {
                 return true;
             }
             // handle "computed" ignored columns from afterImport
             $this->handleIgnore($item);
-
             if (!$this->checkstore($item, $pid, $isnew))
             {
                 $this->log("invalid store value, skipping item");
@@ -1306,27 +1320,25 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             $attrmap = $this->attrbytype;
             do
             {
-                $attrmap = $this->createAttributes($pid, $item, $attrmap, $isnew, $itemids);
+                // In Enterprise case, use row_id
+                $attrmap = $this->createAttributes((isset($item['row_id']) ? $item['row_id'] : $pid), $item, $attrmap, $isnew, $itemids);
             }
             while (count($attrmap) > 0);
-
             if (!testempty($item, "category_ids") || (isset($item["category_reset"]) && $item["category_reset"] == 1))
             {
                 // assign categories
-                $this->assignCategories($pid, $item);
+                $this->assignCategories($realPid, $item);
             }
-
             // update websites if column is set
             if (isset($item["websites"]) || $isnew)
             {
-                $this->updateWebSites($pid, $item);
+                $this->updateWebSites($realPid, $item);
             }
-
             //fix for multiple stock update
             //always update stock
-            $this->updateStock($pid, $item, $isnew);
+            $this->updateStock($realPid, $item, $isnew);
+            $this->touchProduct($realPid);
 
-            $this->touchProduct($pid);
             // ok,we're done
             if (!$this->callPlugins("itemprocessors", "processItemAfterImport", $item, $fullmeta))
             {
@@ -1526,7 +1538,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
 
         $scarr = explode(",", $scodes);
         trimarray($scarr);
-        $sql = "SELECT code FROM " . $this->tablename("core_store") . " WHERE code IN (" . $this->arr2values($scarr) . ")";
+        $sql = "SELECT code FROM " . $this->tablename("store") . " WHERE code IN (" . $this->arr2values($scarr) . ")";
         $result = $this->selectAll($sql, $scarr);
         $rscodes = array();
         foreach ($result as $row)
@@ -1622,10 +1634,12 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                 //if is global then , global scope applies but if configurable, back to store view scope since
                 //it's a select
                 $scope = $attrdesc["is_global"];
-                if ($attrcode != "price" && $attrdesc["is_configurable"] == 1)
-                {
-                    $scope = 0;
-                }
+
+                //Disabled checking "is_configurable" because is deprecated in Magento 2
+                //if ($attrcode != "price" && $attrdesc["is_configurable"] == 1)
+                //{
+                //    $scope = 0;
+                //}
 
                 $store_ids = $this->getItemStoreIds($item, $scope);
 
@@ -1680,12 +1694,11 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                     // if we have something to do with this value
                     if ($ovalue !== false && $ovalue != null)
                     {
-                        $data[] = $this->getProductEntityType();
                         $data[] = $attid;
                         $data[] = $store_id;
                         $data[] = $pid;
                         $data[] = $ovalue == '__NULL__' ? null : $ovalue;
-                        $insstr = "(?,?,?,?,?)";
+                        $insstr = "(?,?,?,?)";
                         $inserts[] = $insstr;
                     }
 
@@ -1698,8 +1711,8 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                         if (count($sids) > 0)
                         {
                             $sidlist = implode(",", $sids);
-                            $ddata = array($this->getProductEntityType(), $attid, $pid);
-                            $sql = "DELETE FROM $cpet WHERE entity_type_id=? AND attribute_id=? AND store_id IN ($sidlist) AND entity_id=?";
+                            $ddata = array($attid, $pid);
+                            $sql = "DELETE FROM $cpet WHERE attribute_id=? AND store_id IN ($sidlist) AND ". $this->getProductColumnId() ."=?";
                             $this->delete($sql, $ddata);
                             unset($ddata);
                         }
@@ -1714,7 +1727,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                 // now perform insert for all values of the the current backend type in one
                 // single insert
                 $sql = "INSERT INTO $cpet
-                        (`entity_type_id`, `attribute_id`, `store_id`, `entity_id`, `value`)
+                        (`attribute_id`, `store_id`, `". $this->getProductColumnId() ."`, `value`)
                         VALUES ";
                 $sql .= implode(",", $inserts);
                 // this one taken from mysql log analysis of magento import
@@ -1730,8 +1743,8 @@ class Magmi_ProductImportEngine extends Magmi_Engine
                 {
                     $sidlist = $store_id;
                     $attidlist = implode(",", $to_delete);
-                    $sql = "DELETE FROM $cpet WHERE entity_type_id=? AND attribute_id IN ($attidlist) AND store_id IN ($sidlist) AND entity_id=?";
-                    $this->delete($sql, array($this->getProductEntityType(), $pid));
+                    $sql = "DELETE FROM $cpet WHERE attribute_id IN ($attidlist) AND store_id IN ($sidlist) AND ". $this->getProductColumnId() ."=?";
+                    $this->delete($sql, $pid);
                 }
             }
             //if no values inserted or deleted on a new item, we have a problem
@@ -1920,7 +1933,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         $wsids = $this->getItemWebsites($item);
         $qcolstr = $this->arr2values($wsids);
         $cpst = $this->tablename("catalog_product_website");
-        $cws = $this->tablename("core_website");
+        $cws = $this->tablename("store_website");
         // associate product with all websites in a single multi insert (use ignore to avoid duplicates)
         $ddata = array($pid);
         $sql = "DELETE FROM `$cpst` WHERE product_id=?";
@@ -1944,7 +1957,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
             {
                 $this->_wsids[$item["websites"]] = array();
 
-                $cws = $this->tablename("core_website");
+                $cws = $this->tablename("store_website");
                 $wscodes = csl2arr($item["websites"]);
                 $qcolstr = $this->arr2values($wscodes);
                 $rows = $this->selectAll("SELECT website_id FROM $cws WHERE code IN ($qcolstr)", $wscodes);
@@ -1965,7 +1978,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         if (!isset($this->_wsids[$k]))
         {
             $this->_wsids[$k] = array();
-            $cs = $this->tablename("core_store");
+            $cs = $this->tablename("store");
             if (trim($k) != "admin")
             {
                 $scodes = csl2arr($k);
@@ -2081,7 +2094,7 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         }
         $sql = "INSERT INTO `$css` SELECT '$pid' as product_id,ws.website_id,cis.stock_id,'$qty' as qty,? as stock_status
                 FROM `$cpe` as cpe
-                    JOIN " . $this->tablename("core_website") . " as ws ON ws.website_id IN (" . $this->arr2values($wsids) . ")
+                    JOIN " . $this->tablename("store_website") . " as ws ON ws.website_id IN (" . $this->arr2values($wsids) . ")
                     JOIN " . $this->tablename("cataloginventory_stock") . " as cis ON cis.stock_id=?
                 WHERE cpe.entity_id=?
                 ON DUPLICATE KEY UPDATE stock_status=VALUES(`stock_status`),qty=VALUES(`qty`)";
@@ -2132,5 +2145,17 @@ class Magmi_ProductImportEngine extends Magmi_Engine
         $this->log("Import Ended", "end");
 
         Magmi_StateManager::setState("idle");
+    }
+
+    /**
+     * @return string
+     */
+    public function getProductColumnId()
+    {
+        if ($this->isEnterprise()) {
+            return 'row_id';
+        }
+
+        return 'entity_id';
     }
 }

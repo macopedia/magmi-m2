@@ -87,6 +87,14 @@ abstract class Magmi_Engine extends DbHelper
     }
 
     /**
+     * @return bool
+     */
+    public function isEnterprise()
+    {
+        return (strpos($this->_conf->get("MAGENTO", "version"), 'EE') !== false);
+    }
+
+    /**
      * checks the magento version
      */
     public function checkMagentoVersion($version, $operator)
@@ -382,6 +390,7 @@ abstract class Magmi_Engine extends DbHelper
     {
         $this->_excid++;
         $trstr = "";
+        //FIXME: infinity loop in M2
         foreach ($traces as $trace) {
             if (isset($trace["file"])) {
                 $fname = str_replace(dirname(dirname(__FILE__)), "", $trace["file"]);
