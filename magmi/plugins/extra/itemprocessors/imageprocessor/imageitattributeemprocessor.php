@@ -23,6 +23,7 @@ class ImageAttributeItemProcessor extends Magmi_ItemProcessor
         $this->magdir = Magmi_Config::getInstance()->getMagentoDir();
         $this->_mdh = MagentoDirHandlerFactory::getInstance()->getHandler($this->magdir);
         $this->_mdh->setRemoteGetterId("image");
+        
         // remote root
         if ($this->getParam("IMG:remoteroot", "")) {
             if ($this->getParam("IMG:remoteauth", false) == true) {
@@ -482,13 +483,19 @@ class ImageAttributeItemProcessor extends Magmi_ItemProcessor
         // magento image value (relative to media catalog)
         $impath = "/$i1/$i2/$bimgfile";
         // target directory;
-        $l2d = "pub/media/catalog/product/$i1/$i2";
+            
+        if(!strstr(getcwd(), "pub"))
+            $l2d = "pub/media/catalog/product/$i1/$i2";
+        else
+            $l2d = "media/catalog/product/$i1/$i2";
         // test for existence
         $targetpath = "$l2d/$bimgfile";
+        
         /* test for same image (without problem) */
         if ($impath == $this->_lastimage) {
             return $impath;
         }
+                
         /* test if imagefile comes from export */
         if (!$this->_mdh->file_exists($targetpath) || $this->getParam("IMG:writemode") == "override") {
             // if we already had problems with this target,assume we'll get others.
