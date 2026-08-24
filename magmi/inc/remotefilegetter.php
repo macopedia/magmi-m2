@@ -262,6 +262,8 @@ class CURL_RemoteFileGetter extends RemoteFileGetter
         $context = $this->createContext($url);
         $ch = $context['curlhandle'];
         $dl_opts = $context['opts']['dl'];
+
+        $dest = str_replace("pub/pub", "pub", $dest);
         $outname = $dest;
 
         if ($cookies) {
@@ -278,7 +280,6 @@ class CURL_RemoteFileGetter extends RemoteFileGetter
         $dl_opts[CURLOPT_FILE] = $fp;
         $this->setURLOptions($url, $dl_opts);
         $this->setAuthOptions($context, $dl_opts);
-
 
         // Download the file , force expect to nothing to avoid buffer save problem
         curl_setopt_array($ch, $dl_opts);
